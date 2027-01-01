@@ -8,8 +8,11 @@ RUN npm ci
 COPY . .
 RUN npx ng build --configuration=production
 
-# Stage 2: Serve static files and proxy the API with unprivileged Nginx
-FROM nginxinc/nginx-unprivileged:alpine
+# Stage 2: Serve static files and proxy the API with Nginx, without root.
+# The official image gets the security fixes weeks before nginx-unprivileged does.
+FROM nginx:alpine-slim
+RUN sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' /etc/nginx/nginx.conf
+USER nginx
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY error.json /usr/share/nginx/errores/error.json
