@@ -1,6 +1,11 @@
 pipeline {
     agent any
 
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout() // the Checkout stage does it, once the workspace is clean
+    }
+
     // -------------------------------------------------------------------------
     // ENVIRONMENT VARIABLES
     // -------------------------------------------------------------------------
@@ -19,6 +24,8 @@ pipeline {
         // -------------------------------------------------------------------------
         stage('Checkout') {
             steps {
+                // The test containers write as root, and Jenkins can't delete what they leave behind.
+                sh 'docker run --rm -v "${WORKSPACE}:/workspace" alpine find /workspace -mindepth 1 -delete'
                 git branch: 'main', url: 'https://github.com/IHoracio/TFG-RouteMaster.git'
             }
         }
