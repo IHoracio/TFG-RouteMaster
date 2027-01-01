@@ -1,71 +1,150 @@
+# Lo común a la demo: está abierta a Internet, así que corre sin privilegios, con topes de
+# recursos y de registros, y cediendo la CPU al resto del equipo.
+x-demo: &demo
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  cpu_shares: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
 services:
   routemaster-db:
+    <<: *demo
     image: mysql:8.0
     container_name: routemaster-db
-    restart: unless-stopped
-    networks:
-      - routemaster-net
+    user: mysql
+    # Sin binlog: aquí no se replica nada y llenaría el disco.
+    command: --skip-log-bin
+    networks: [interna]
     environment:
       MYSQL_DATABASE: routemaster_db
       MYSQL_USER: ${DB_USER}
       MYSQL_PASSWORD: ${DB_PASSWORD}
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_ROOT_HOST: localhost
     volumes:
       - mysql-data:/var/lib/mysql
+    tmpfs: [/tmp, /var/run/mysqld]
+    mem_limit: 768m
+    cpus: 1
+    healthcheck:
+      test: [CMD, mysqladmin, ping, -h, 127.0.0.1, --silent]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      start_interval: 2s
+
+  # Lo único que habla con Internet: el backend cree que es Google, OpenWeather y precioil.
+  routemaster-salida:
+    <<: *demo
+    build: ./salida
+    container_name: routemaster-salida
+    networks:
+      internet:
+      interna:
+        aliases:
+          - maps.googleapis.com
+          - api.openweathermap.org
+          - api.precioil.es
+    mem_limit: 64m
+    cpus: 0.5
 
   routemaster-backend:
+    <<: *demo
     build: ./backend
     container_name: routemaster-backend
-    restart: unless-stopped
-    networks:
-      - routemaster-net
-    ports:
-      - "8080:8080"
-    dns:
-      - 8.8.8.8
-      - 1.1.1.1
-    env_file: .env
+    networks: [interna]
     environment:
-      - SPRING_DATASOURCE_URL=jdbc:mysql://routemaster-db:3306/routemaster_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-      - SPRING_DATASOURCE_USERNAME=${DB_USER}
-      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD}
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:mysql://routemaster-db:3306/routemaster_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      GOOGLE_KEY: ${GOOGLE_KEY}
+      OPENWEATHER_KEY: ${OPENWEATHER_KEY}
+      COOKIE_AUTH_SECRET_KEY: ${COOKIE_AUTH_SECRET_KEY}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError
+    mem_limit: 768m
+    cpus: 2
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/api/route-options/fuels"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      start_interval: 2s
     depends_on:
-      - routemaster-db
+      routemaster-db:
+        condition: service_healthy
+      routemaster-salida:
+        condition: service_started
 
+  # Lo único que se alcanza desde fuera: la web y, filtrada, la API.
   routemaster-frontend:
+    <<: *demo
     build: ./frontend
     container_name: routemaster-frontend
-    restart: unless-stopped
-    networks:
-      - routemaster-net
-    env_file: .env
+    networks: [publica, interna]
     ports:
       - "80:8080"
+      - "8080:8081"
+    mem_limit: 128m
+    cpus: 1
     depends_on:
       - routemaster-backend
 
+  # Controla Docker entero: en su propia red, lejos de la demo.
   jenkins:
     build:
       context: .
       dockerfile: Dockerfile.jenkins
     container_name: jenkins
     restart: unless-stopped
-    networks:
-      - routemaster-net
+    networks: [jenkins]
     group_add:
       - "${DOCKER_GID}"
     ports:
       - "8081:8080"
-      - "50000:50000"
     volumes:
       - /var/jenkins_home:/var/jenkins_home
       - /var/run/docker.sock:/var/run/docker.sock
       - /opt/routemaster:/opt/routemaster
 
+# Subredes pequeñas y fijas: las automáticas de Docker son enormes y se agotan. Tienen que estar
+# dentro de 172.16.0.0/12, que es lo que sale por el VPS: Google solo acepta la clave desde su IP.
 networks:
-  routemaster-net:
-    name: routemaster-net
-    driver: bridge
+  # Sin Internet, sin LAN y sin acceso al propio equipo.
+  interna:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 172.31.255.16/28
+
+  # Responde a quien entra, pero no inicia conexiones: sin enmascarar, nadie sabe devolverle la respuesta.
+  publica:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config:
+        - subnet: 172.31.255.32/28
+
+  # Solo para routemaster-salida.
+  internet:
+    ipam:
+      config:
+        - subnet: 172.31.255.0/28
+
+  jenkins:
+    ipam:
+      config:
+        - subnet: 172.31.255.48/28
 
 volumes:
   mysql-data:

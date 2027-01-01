@@ -27,6 +27,7 @@ El proyecto utiliza una infraestructura alojada de forma independiente:
 - Host Principal (Mini PC): Ejecuta los contenedores Docker (Frontend, Backend, Base de Datos y Jenkins).
 - Nodo de Acceso (VPS en Alemania): Actúa como proxy inverso con Caddy, gestionando las peticiones HTTPS públicas y sirviendo los certificados SSL.
 - Red Segura: El VPS y el Mini PC se comunican a través de una red privada virtual cifrada (Tailscale), evitando exponer los puertos del servidor local directamente a internet y esquivando bloqueos perimetrales.
+- Aislamiento de la demo: solo se publica el frontend, donde Nginx limita las peticiones de cada visitante antes de pasarlas a la API. El backend y la base de datos viven en una red interna de Docker sin acceso a Internet ni a la red local: la única salida, el contenedor `salida`, solo conecta con Google, OpenWeather y Precioil.
 - Gestión DNS (Cloudflare): Administración de dominios y resolución DNS. El tráfico se dirige estratégicamente hacia el VPS mediante registros A para eludir posibles bloqueos de ISP en España.
 
 ## Instalación y Configuración

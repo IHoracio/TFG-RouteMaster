@@ -1,4 +1,5 @@
-FROM jenkins/jenkins:lts
+# Versión fijada: al subirla, probar antes con una copia de /var/jenkins_home y actualizar también los plugins.
+FROM jenkins/jenkins:2.580.3-lts-jdk21
 USER root
 
 # 1. Install base dependencies, curl, and software-properties-common

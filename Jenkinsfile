@@ -9,10 +9,8 @@ pipeline {
         GOOGLE_KEY_FRONTEND = credentials('google-api-key-frontend')
         OPENWEATHER_KEY = credentials('openweather-api-key')
         COOKIE_AUTH_SECRET_KEY = credentials('auth-secret-key')
-        DATABASE_URL = credentials('database-url')
         DB_USER = credentials('database-user')
         DB_PASSWORD = credentials('database-passwd')
-        CLOUDFLARE_TOKEN = credentials('cloudflare-token')
     }
 
     stages {
@@ -112,89 +110,29 @@ EOF
         stage('Deploy via Docker Compose') {
             steps {
                 sh '''
-                    set -euo pipefail
+                    set +x # the next lines handle credentials
+                    set -eu
 
-                    # Clean credentials from carriage returns or spaces
-                    CLEAN_USER=$(printf '%s' "${DB_USER}" | tr -d '\r\n ')
-                    CLEAN_PASS=$(printf '%s' "${DB_PASSWORD}" | tr -d '\r\n ')
-                    CLEAN_ROOT=$(printf '%s' "${DB_PASSWORD}" | tr -d '\r\n ')
+                    # Compose reads the credentials from the environment, so no .env file is written.
+                    # They may contain carriage returns or spaces.
+                    for name in DB_USER DB_PASSWORD GOOGLE_KEY OPENWEATHER_KEY COOKIE_AUTH_SECRET_KEY; do
+                        export "$name=$(printenv "$name" | tr -d '\r\n ')"
+                    done
+                    set -x
 
-                    echo "Writing .env with cleaned credentials for the backend..."
-                    cat <<EOF > .env
-DATABASE_URL=${DATABASE_URL}
-DB_USER=${CLEAN_USER}
-DB_PASSWORD=${CLEAN_PASS}
-DB_ROOT_PASSWORD=${CLEAN_ROOT}
-CLOUDFLARE_TOKEN=${CLOUDFLARE_TOKEN}
-SPRING_PROFILES_ACTIVE=prod
-GOOGLE_KEY=${GOOGLE_KEY}
-OPENWEATHER_KEY=${OPENWEATHER_KEY}
-COOKIE_AUTH_SECRET_KEY=${COOKIE_AUTH_SECRET_KEY}
-EOF
-
-                    # Remove any running service containers from previous runs (ignore errors)
-                    docker rm -f routemaster-db routemaster-backend routemaster-frontend || true
-
-                    echo "Building Docker images without cache to avoid apk hang issues..."
-                    # Separate the build from the startup. Apply --no-cache only to the containers that need it.
-                    docker compose build --no-cache routemaster-backend routemaster-frontend
-
-                    echo "Starting application containers..."
-                    docker compose up -d routemaster-db routemaster-backend routemaster-frontend
-
-                    echo "Waiting for MySQL database to be truly ready (using app user)..."
-                    counter=0
-                    until docker exec routemaster-db mysqladmin ping -u"${CLEAN_USER}" -p"${CLEAN_PASS}" --silent; do
-                        counter=$((counter+1))
-                        if [ $counter -gt 60 ]; then
-                            echo "ERROR: Database did not wake up in time."
-                            docker logs --tail=200 routemaster-db || true
-                            exit 1
-                        fi
-                        sleep 2
+                    # Keep the running images, in case this version has to be rolled back by hand.
+                    for service in salida backend frontend; do
+                        image="routemaster-cicd-routemaster-$service"
+                        docker tag "$image:latest" "$image:anterior" || true
                     done
 
-                    echo "Ping successful! Waiting 10 seconds for MySQL to open TCP connections..."
-                    sleep 10
+                    # Build before touching anything: if it fails, the current version keeps running.
+                    # --pull brings the security fixes of the base images.
+                    docker compose build --pull routemaster-salida routemaster-backend routemaster-frontend
 
-                    echo "Database is fully ready! Restarting backend to ensure a clean connection..."
-                    docker restart routemaster-backend
-
-                    echo "Waiting for backend to initialize..."
-                    sleep 15
-
-                    if [ "$(docker inspect -f '{{.State.Running}}' routemaster-backend)" != "true" ]; then
-                        echo "ERROR: Backend container stopped unexpectedly."
-                        docker logs --tail=200 routemaster-backend || true
-                        exit 1
-                    fi
-
-                    if docker logs routemaster-backend 2>&1 | grep -E -i "Communications link failure|SQLException|Access denied|Connection refused"; then
-                        echo "ERROR: Database connection failed during runtime!"
-                        docker logs --tail=200 routemaster-backend || true
-                        exit 1
-                    else
-                        echo "SUCCESS: Backend is running and database connection is healthy!"
-                    fi
-                '''
-            }
-        }
-
-        // -------------------------------------------------------------------------
-        // STAGE 6: DATABASE HEALTH CHECK
-        // -------------------------------------------------------------------------
-        stage('Check Database Connection') {
-            steps {
-                sh '''
-                    echo "Checking if MySQL database is up and running..."
-                    CLEAN_USER=$(printf '%s' "${DB_USER}" | tr -d '\r\n ')
-                    CLEAN_PASS=$(printf '%s' "${DB_PASSWORD}" | tr -d '\r\n ')
-                    if ! docker exec routemaster-db mysqladmin ping -u"${CLEAN_USER}" -p"${CLEAN_PASS}" --silent; then
-                        echo "ERROR: Database is not responding or credentials are incorrect."
-                        docker logs --tail=200 routemaster-db || true
-                        exit 1
-                    fi
-                    echo "SUCCESS: Database connection verified (again!)."
+                    # Waits until the database and the backend answer, and fails if they don't.
+                    docker compose up -d --wait --wait-timeout 300 \
+                        routemaster-db routemaster-salida routemaster-backend routemaster-frontend
                 '''
             }
         }
@@ -203,21 +141,15 @@ EOF
     // -------------------------------------------------------------------------
     // POST ACTIONS
     // -------------------------------------------------------------------------
+    // The containers are never removed here: a failed build must not take the website down.
     post {
         success {
             echo 'Pipeline completed successfully! Tests passed and deployment is live.'
-            echo 'Restarting Cloudflare tunnel...'
-            sh 'docker compose restart cloudflared || true'
         }
-        failure {
-            echo 'Pipeline failed. Printing backend logs...'
+        unsuccessful {
+            echo 'Pipeline failed or aborted. Container status and backend logs:'
+            sh 'docker ps -a --filter name=routemaster- || true'
             sh 'docker logs --tail=200 routemaster-backend || true'
-            echo 'Cleaning up containers to avoid manual deletion...'
-            sh 'docker rm -f routemaster-db routemaster-backend routemaster-frontend || true'
-        }
-        aborted {
-            echo 'Pipeline manually aborted. Cleaning up containers...'
-            sh 'docker rm -f routemaster-db routemaster-backend routemaster-frontend || true'
         }
     }
 }
