@@ -82,8 +82,6 @@ export class CreateUserComponent {
       this.user.name = this.name?.value;
       this.user.surname = this.surname?.value;
 
-      console.log(this.user);
-
       this.authService.saveUser(this.user).subscribe({
         next: () => {
           // Usamos también la traducción para el mensaje de éxito

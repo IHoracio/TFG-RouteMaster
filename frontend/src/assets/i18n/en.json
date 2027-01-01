@@ -79,6 +79,8 @@
         "routeAliasPlaceholder": "Route alias",
         "routeSaved": "The route has been saved as favorite.",
         "saveError": "An error has occurred.",
+        "loadError": "The route could not be loaded. Please try again later.",
+        "tooManyRequests": "The demo has reached its request limit. Please try again later.",
         "needLogin": "You must log in to access this feature.",
         "loginToSeeRoutes": "Log in to see saved routes.",
         "loginToSeeGas": "Log in to see favorite gas stations.",

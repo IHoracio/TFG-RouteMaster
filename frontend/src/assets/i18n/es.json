@@ -79,6 +79,8 @@
         "routeAliasPlaceholder": "Alias de la ruta",
         "routeSaved": "Se ha guardado la ruta como favorita.",
         "saveError": "Ha ocurrido un error.",
+        "loadError": "No se ha podido cargar la ruta. Inténtalo de nuevo más tarde.",
+        "tooManyRequests": "La demo ha llegado a su límite de consultas. Inténtalo de nuevo más tarde.",
         "needLogin": "Debes iniciar sesión para acceder a esta función.",
         "loginToSeeRoutes": "Inicia sesión para ver rutas guardadas.",
         "loginToSeeGas": "Inicia sesion para ver las gasolineras guardadas",

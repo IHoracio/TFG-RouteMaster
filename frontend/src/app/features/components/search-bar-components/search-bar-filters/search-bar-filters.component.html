@@ -26,7 +26,7 @@
       (ngModelChange)="onRouteAliasChange($event)"
       [placeholder]="translation.translate('search.routeAliasPlaceholder')"
       [disabled]="!createdRoute()" />
-      <button type="button" (click)="saveRoute.emit()" [disabled]="!createdRoute()"
+      <button type="button" (click)="saveRoute.emit()" [disabled]="!createdRoute() || !routeAlias().trim()"
         [title]="!createdRoute() ? translation.translate('search.searchRoute') : ''">
         {{ translation.translate('search.saveRoute') }}
       </button>

@@ -177,6 +177,8 @@ export class SearchBarComponent implements OnInit {
     const routeId = this.selectedSavedRouteId();
 
     this.isLoading.set(true);
+    this.successfulMessage.set("");
+    this.errorMessage.set("");
     this.scrollToMap();
 
     // CASO A: Ejecutar una ruta guardada previamente
@@ -200,7 +202,7 @@ export class SearchBarComponent implements OnInit {
           this.isLoading.set(false);
         },
         error: (err) => {
-          this.errorMessage.set(this.translation.translate('search.loadError') || 'Error al cargar ruta');
+          this.showError(err, 'search.loadError');
           console.error('Error al ejecutar ruta guardada:', err);
           this.isLoading.set(false);
         }
@@ -216,6 +218,7 @@ export class SearchBarComponent implements OnInit {
           this.isLoading.set(false);
         },
         error: (err) => {
+          this.showError(err, 'search.loadError');
           console.error('Error en búsqueda fresca:', err);
           this.isLoading.set(false);
         }
@@ -246,7 +249,7 @@ export class SearchBarComponent implements OnInit {
             this.routeAlias.set("");
           },
           error: (err) => {
-            this.errorMessage.set(this.translation.translate('search.saveError') || 'Error');
+            this.showError(err, 'search.saveError');
             console.error('Error al guardar ruta:', err);
           },
         });
@@ -272,7 +275,7 @@ export class SearchBarComponent implements OnInit {
     }
 
     if (this.routeFormResponse.waypoints && this.routeFormResponse.waypoints.length > 0) {
-      this.routeFormResponse.waypoints.forEach(wp => {
+      this.routeFormResponse.waypoints.filter(wp => wp).forEach(wp => {
         puntosDTO.push({
           type: 'WAYPOINT',
           placeSelection: wp
@@ -293,8 +296,16 @@ export class SearchBarComponent implements OnInit {
           this.showShareMessage.set(true);
           setTimeout(() => this.showShareMessage.set(false), 2000);
         });
+      },
+      error: (err) => {
+        this.showError(err, 'search.saveError');
+        console.error('Error al compartir ruta:', err);
       }
     });
+  }
+
+  private showError(err: { status?: number }, key: string) {
+    this.errorMessage.set(this.translation.translate(err.status === 429 ? 'search.tooManyRequests' : key));
   }
 
   private loadSharedRoute(token: string) {
@@ -339,7 +350,10 @@ export class SearchBarComponent implements OnInit {
         this.activeTab.set('route');
         this.filtersComponent()?.closeAllFilters();
       },
-      error: (err) => console.error('Error al cargar ruta compartida:', err)
+      error: (err) => {
+        this.showError(err, 'search.loadError');
+        console.error('Error al cargar ruta compartida:', err);
+      }
     });
   }
 
