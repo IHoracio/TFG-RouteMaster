@@ -22,7 +22,7 @@ services:
     user: mysql
     # Sin binlog: aquí no se replica nada y llenaría el disco.
     command: --skip-log-bin
-    networks: [interna]
+    networks: [datos]
     environment:
       MYSQL_DATABASE: routemaster_db
       MYSQL_USER: ${DB_USER}
@@ -62,7 +62,7 @@ services:
     <<: *demo
     build: ./backend
     container_name: routemaster-backend
-    networks: [interna]
+    networks: [interna, datos]
     environment:
       SPRING_PROFILES_ACTIVE: prod
       SPRING_DATASOURCE_URL: jdbc:mysql://routemaster-db:3306/routemaster_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
@@ -128,6 +128,15 @@ networks:
     ipam:
       config:
         - subnet: 172.31.255.16/28
+
+  # Igual, y aparte para que a la base de datos solo llegue el backend.
+  datos:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 172.31.255.64/28
 
   # Responde a quien entra, pero no inicia conexiones: sin enmascarar, nadie sabe devolverle la respuesta.
   publica:
