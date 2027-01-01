@@ -6,6 +6,12 @@ pipeline {
         skipDefaultCheckout() // the Checkout stage does it, once the workspace is clean
     }
 
+    triggers {
+        githubPush()
+        // Once a month even if nothing changed: that's how the security fixes of the base images get here.
+        cron('TZ=Europe/Madrid\nH 5 1 * *')
+    }
+
     // -------------------------------------------------------------------------
     // ENVIRONMENT VARIABLES
     // -------------------------------------------------------------------------
@@ -127,19 +133,32 @@ EOF
                     done
                     set -x
 
-                    # Keep the running images, in case this version has to be rolled back by hand.
+                    demo="routemaster-db routemaster-salida routemaster-backend routemaster-frontend"
+                    image=routemaster-cicd-routemaster
+
+                    # Keep the images that are running now, to go back to them if the new ones don't start.
                     for service in salida backend frontend; do
-                        image="routemaster-cicd-routemaster-$service"
-                        docker tag "$image:latest" "$image:anterior" || true
+                        docker tag "$(docker inspect -f '{{.Image}}' "routemaster-$service")" "$image-$service:anterior" || true
                     done
 
                     # Build before touching anything: if it fails, the current version keeps running.
                     # --pull brings the security fixes of the base images.
                     docker compose build --pull routemaster-salida routemaster-backend routemaster-frontend
 
-                    # Waits until the database and the backend answer, and fails if they don't.
-                    docker compose up -d --wait --wait-timeout 300 \
-                        routemaster-db routemaster-salida routemaster-backend routemaster-frontend
+                    # Waits until everything answers. If it doesn't, the previous images come back: the
+                    # monthly build runs with nobody watching.
+                    if ! docker compose up -d --wait --wait-timeout 300 $demo; then
+                        docker compose logs --tail=100 $demo || true
+                        for service in salida backend frontend; do
+                            docker tag "$image-$service:anterior" "$image-$service:latest"
+                        done
+                        docker compose up -d --wait --wait-timeout 300 $demo
+                        echo "The new version didn't start: the previous one is running again."
+                        exit 1
+                    fi
+
+                    # Old images of this project that nothing uses any more.
+                    docker image prune -f --filter label=com.docker.compose.project=routemaster-cicd
                 '''
             }
         }

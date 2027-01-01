@@ -14,6 +14,13 @@ x-demo: &demo
       max-size: 10m
       max-file: "3"
 
+# Cada cuánto se comprueba que un servicio responde. El despliegue espera a que lo hagan todos.
+x-ritmo: &ritmo
+  interval: 30s
+  timeout: 5s
+  start_period: 120s
+  start_interval: 2s
+
 services:
   routemaster-db:
     <<: *demo
@@ -35,11 +42,8 @@ services:
     mem_limit: 768m
     cpus: 1
     healthcheck:
+      <<: *ritmo
       test: [CMD, mysqladmin, ping, -h, 127.0.0.1, --silent]
-      interval: 30s
-      timeout: 5s
-      start_period: 120s
-      start_interval: 2s
 
   # Lo único que habla con Internet: el backend cree que es Google, OpenWeather y precioil.
   routemaster-salida:
@@ -57,6 +61,9 @@ services:
           - api.precioil.es
     mem_limit: 64m
     cpus: 0.5
+    healthcheck:
+      <<: *ritmo
+      test: [CMD, nc, -z, 127.0.0.1, "443"]
 
   routemaster-backend:
     <<: *demo
@@ -75,11 +82,8 @@ services:
     mem_limit: 768m
     cpus: 2
     healthcheck:
+      <<: *ritmo
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/api/route-options/fuels"]
-      interval: 30s
-      timeout: 5s
-      start_period: 120s
-      start_interval: 2s
     depends_on:
       routemaster-db:
         condition: service_healthy
@@ -97,6 +101,10 @@ services:
       - "8080:8081"
     mem_limit: 128m
     cpus: 1
+    healthcheck:
+      <<: *ritmo
+      # La web y, a través de Nginx, la API: como un visitante.
+      test: wget -q -O /dev/null http://127.0.0.1:8080/ && wget -q -O /dev/null http://127.0.0.1:8081/api/route-options/fuels
     depends_on:
       - routemaster-backend
 
