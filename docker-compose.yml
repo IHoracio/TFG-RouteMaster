@@ -46,6 +46,8 @@ services:
     <<: *demo
     build: ./salida
     container_name: routemaster-salida
+    labels:
+      wud.watch: "false" # imagen local: no hay registro con el que comparar su versión
     networks:
       internet:
       interna:
