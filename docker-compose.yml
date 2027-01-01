@@ -134,6 +134,7 @@ networks:
     ipam:
       config:
         - subnet: 172.31.255.32/28
+          gateway: 172.31.255.33 # la usa frontend/nginx.conf para saber quién es el visitante
 
   # Solo para routemaster-salida.
   internet:
