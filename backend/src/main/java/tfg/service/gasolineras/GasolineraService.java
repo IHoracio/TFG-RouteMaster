@@ -13,6 +13,12 @@ public interface GasolineraService {
 
 	List<Gasolinera> getGasolinerasInRadiusCoords(Double latitud, Double longitud, Long radio);
 
+	/**
+	 * Gasolineras sin repetir alrededor de varios puntos. Si la API externa falla a mitad,
+	 * devuelve las encontradas hasta entonces.
+	 */
+	List<Gasolinera> getGasolinerasInRadiusOfAll(List<Coords> points, Long radius);
+
 	List<Gasolinera> getGasolinerasInRadiusPlace(String place, Long radius);
 	
 	List<Gasolinera> findGasStationsNearRoute(List<Coords> polylineCoords, Long radius);

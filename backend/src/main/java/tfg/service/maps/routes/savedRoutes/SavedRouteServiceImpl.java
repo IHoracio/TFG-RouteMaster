@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import tfg.domain.dto.maps.routes.Coords;
 import tfg.domain.dto.maps.routes.CoordsWithWeather;
 import tfg.domain.dto.maps.routes.FullRouteData;
@@ -19,18 +21,26 @@ import tfg.entity.maps.routes.Point;
 import tfg.entity.maps.routes.SavedRoute;
 import tfg.entity.user.User;
 import tfg.repository.SavedRouteRepository;
+import tfg.repository.SavedRouteRepository.SavedRoutePoint;
 import tfg.repository.UserRepository;
 import tfg.service.gasolineras.GasolineraService;
 import tfg.service.weather.WeatherService;
+import tfg.validation.RequestLimits;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
 public class SavedRouteServiceImpl implements SavedRouteService {
 
     private static final Logger log = LoggerFactory.getLogger(SavedRouteServiceImpl.class);
+
+    private static final int MAX_ROUTES_PER_USER = 20;
+    private static final int MAX_ROUTES = 300;
 
     @Autowired
     private UserRepository userRepository;
@@ -51,11 +61,19 @@ public class SavedRouteServiceImpl implements SavedRouteService {
     @Transactional
     public SavedRouteDTO saveRoute(SavedRouteRequest request, User user) {
 
+        RequestLimits.text(request.getName());
+        RequestLimits.text(request.getTotalDistance());
+        RequestLimits.text(request.getTotalDuration());
+        RequestLimits.route(request.getPuntosDTO(), request.getPolylineCoords(), request.getLegCoords());
+        if (repository.countByUser(user) >= MAX_ROUTES_PER_USER || repository.count() >= MAX_ROUTES) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "No caben más rutas guardadas");
+        }
+
         SavedRoute route = new SavedRoute();
         route.setName(request.getName());
         route.setUser(user);
-        route.setLanguage(request.getLanguage());
-        route.setGasRadius(request.getGasRadius());
+        route.setLanguage(RequestLimits.language(request.getLanguage()));
+        route.setGasRadius(RequestLimits.radius(request.getGasRadius()));
 
         // === NUEVOS CAMPOS ===
         route.setTotalDistance(request.getTotalDistance());
@@ -93,13 +111,13 @@ public class SavedRouteServiceImpl implements SavedRouteService {
     // EJECUTAR RUTA GUARDADA (con distancia y duración)
     // ==========================================================
     @Override
-    public Optional<FullRouteData> executeRoute(String routeId) {
+    public Optional<FullRouteData> executeRoute(String routeId, User user) {
         log.info("[route-save-service] [{}] Intentando ejecutar ruta guardada con ID: {}", 
                 LocalDateTime.now(), routeId);
 
-        Optional<SavedRoute> routeOpt = repository.findByRouteId(routeId);
+        Optional<SavedRoute> routeOpt = repository.findByRouteIdAndUser(routeId, user);
         if (routeOpt.isEmpty()) {
-            log.warn("Ruta no encontrada con ID: {}", routeId);
+            log.warn("Ruta no encontrada, o de otro usuario, con ID: {}", routeId);
             return Optional.empty();
         }
 
@@ -125,12 +143,14 @@ public class SavedRouteServiceImpl implements SavedRouteService {
                     ))
                     .toList();
 
+            RequestLimits.route(puntosDTO, polylineCoords, legCoords);
+
             // Datos frescos
             List<Gasolinera> freshGasStations = gasolineraService
-                    .findGasStationsNearRoute(polylineCoords, route.getGasRadius());
+                    .findGasStationsNearRoute(polylineCoords, RequestLimits.radius(route.getGasRadius()));
 
             List<CoordsWithWeather> freshWeather = weatherService
-                    .getWeatherForLegs(legCoords, route.getLanguage());
+                    .getWeatherForLegs(legCoords, RequestLimits.language(route.getLanguage()));
 
             // Crear FullRouteData con los nuevos campos
             FullRouteData fullData = new FullRouteData(
@@ -174,12 +194,6 @@ public class SavedRouteServiceImpl implements SavedRouteService {
     }
 
     @Override
-    public Optional<SavedRouteDTO> getSavedRoute(String routeId) {
-        Optional<SavedRoute> routeOpt = repository.findByRouteId(routeId);
-        return routeOpt.map(this::mapToDTO);
-    }
-
-    @Override
     public Optional<List<SavedRouteDTO>> getAllSavedRoutes(String email) {
         Optional<User> userOpt = userRepository.findByEmail(email);
         if (userOpt.isEmpty()) {
@@ -187,16 +201,26 @@ public class SavedRouteServiceImpl implements SavedRouteService {
             return Optional.empty();
         }
 
-        List<SavedRouteDTO> routes = userOpt.get().getSavedRoutes().stream()
-                .map(this::mapToDTO)
-                .toList();
+        Map<String, SavedRouteDTO> routes = new LinkedHashMap<>();
+        for (SavedRoutePoint row : repository.findPointsByUser(userOpt.get())) {
+            routes.computeIfAbsent(row.getRouteId(), id -> {
+                SavedRouteDTO dto = new SavedRouteDTO();
+                dto.setRouteId(id);
+                dto.setName(row.getName());
+                dto.setTotalDistance(row.getTotalDistance());
+                dto.setTotalDuration(row.getTotalDuration());
+                dto.setPoints(new ArrayList<>());
+                return dto;
+            }).getPoints().add(new PointDTO(row.getType().name(), row.getPlaceSelection()));
+        }
 
-        return Optional.of(routes);
+        return Optional.of(List.copyOf(routes.values()));
     }
 
     @Override
     @Transactional
     public SavedRouteDTO renameRoute(String name, SavedRouteDTO savedRoute) {
+        RequestLimits.text(name);
         SavedRoute route = repository.findByRouteId(savedRoute.getRouteId())
                 .orElseThrow(() -> new RuntimeException("Ruta no encontrada"));
 

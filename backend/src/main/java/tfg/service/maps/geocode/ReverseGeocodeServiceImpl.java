@@ -7,10 +7,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import tfg.entity.maps.reverseGeocode.ReverseGeocodeGroup;
+import tfg.service.quota.DailyQuota;
+import tfg.service.quota.DailyQuota.Api;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,12 +29,15 @@ public class ReverseGeocodeServiceImpl implements ReverseGeocodeService{
 	
 	@Autowired
     private RestTemplate restTemplate;
+
+	@Autowired
+	private DailyQuota dailyQuota;
 	
 	@Value("${evolutivo.api_key_google}")
 	private String API_KEY_GOOGLE;
 	
 	@Override
-	@Cacheable("getAddressFromCoords")
+	@Cacheable(value = "getAddressFromCoords", unless = "#result == null")
 	public Optional<String> getAddress(double lat, double lng) {
 		String latlng = lat + "," + lng;
         String url = UriComponentsBuilder
@@ -39,9 +46,16 @@ public class ReverseGeocodeServiceImpl implements ReverseGeocodeService{
                 .queryParam("key", API_KEY_GOOGLE)
                 .toUriString();
         
-        ReverseGeocodeGroup response = restTemplate.getForObject(url, ReverseGeocodeGroup.class);
+        // La dirección solo es informativa: si falla, la ruta se devuelve sin ella.
+        ReverseGeocodeGroup response = null;
+        try {
+        	dailyQuota.use(Api.GEOCODING);
+        	response = restTemplate.getForObject(url, ReverseGeocodeGroup.class);
+        } catch (RestClientException | ResponseStatusException e) {
+        	log.warn("[rev-geocode-service] Geocodificación fallida: {}", e.getMessage());
+        }
         
-        if (response != null && response.getResults().length > 0) {
+        if (response != null && response.getResults() != null && response.getResults().length > 0) {
 
 			log.info("[rev-geocode-service] [" + LocalDateTime.now().toString() + "] "
 					+ "Succesfully found an address for data: +"

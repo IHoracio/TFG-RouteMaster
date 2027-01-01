@@ -3,23 +3,20 @@ package tfg.domain.dto.user;
 import java.util.List;
 
 import tfg.entity.gasolinera.UserSavedGasStation;
-import tfg.entity.maps.routes.SavedRoute;
 
 public class UserResponseDTO {
 
     private String email;
     private String name;
     private String surname;
-    List<SavedRoute> savedRoutes;
     List<UserSavedGasStation> savedGasStations;
     
     public UserResponseDTO() {}
 
-    public UserResponseDTO(String email, String name, String surname, List<SavedRoute> savedRoutes, List<UserSavedGasStation> savedGasStations) {
+    public UserResponseDTO(String email, String name, String surname, List<UserSavedGasStation> savedGasStations) {
         this.email = email;
         this.name = name;
         this.surname = surname;
-        this.savedRoutes= savedRoutes;
         this.savedGasStations= savedGasStations;
     }
 
@@ -46,14 +43,6 @@ public class UserResponseDTO {
     public void setSurname(String surname) {
         this.surname = surname;
     }
-
-	public List<SavedRoute> getSavedRoutes() {
-		return savedRoutes;
-	}
-
-	public void setSavedRoutes(List<SavedRoute> savedRoutes) {
-		this.savedRoutes = savedRoutes;
-	}
 
 	public List<UserSavedGasStation> getSavedGasStations() {
 		return savedGasStations;

@@ -17,6 +17,8 @@ import tfg.domain.dto.maps.geocode.GeocodeGroupAddress;
 import tfg.domain.dto.maps.geocode.GeocodeResultAddress;
 import tfg.domain.dto.maps.routes.Coords;
 import tfg.entity.gasolinera.PlaceDetailsResponse;
+import tfg.service.quota.DailyQuota;
+import tfg.service.quota.DailyQuota.Api;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +34,9 @@ public class GeocodeServiceImpl implements GeocodeService {
 	@Autowired
 	private RestTemplate restTemplate;
 
+	@Autowired
+	private DailyQuota dailyQuota;
+
 	@Value("${evolutivo.api_key_google}")
 	private String API_KEY_GOOGLE;
 
@@ -46,6 +51,7 @@ public class GeocodeServiceImpl implements GeocodeService {
 		String url = UriComponentsBuilder.fromUriString(GEOCODE_URL).queryParam("address", address)
 				.queryParam("key", API_KEY_GOOGLE).toUriString();
 
+		dailyQuota.use(Api.GEOCODING);
 		GeocodeGroup response = restTemplate.getForObject(url, GeocodeGroup.class);
 
 		if (response != null && response.getResults().length > 0) {
@@ -71,6 +77,7 @@ public class GeocodeServiceImpl implements GeocodeService {
 				.queryParam("latlng", lat + "," + lng)
 				.queryParam("key", API_KEY_GOOGLE).toUriString();
 
+		dailyQuota.use(Api.GEOCODING);
 		GeocodeGroupAddress response = restTemplate.getForObject(url, GeocodeGroupAddress.class);
 
 		if (response != null && response.getResults() != null && response.getResults().length > 0) {
@@ -120,6 +127,8 @@ public class GeocodeServiceImpl implements GeocodeService {
 		return municipio;
 	}
 	
+	@Override
+	@Cacheable(value = "getCoordsFromPlaceId", unless = "#result == null")
 	public Optional<Coords> getCoordinatesFromPlaceId(String placeId) {
 	    String url = UriComponentsBuilder
 	            .fromUriString("https://maps.googleapis.com/maps/api/place/details/json")
@@ -129,6 +138,7 @@ public class GeocodeServiceImpl implements GeocodeService {
 	            .toUriString();
 
 	    try {
+	        dailyQuota.use(Api.PLACE_DETAILS);
 	        PlaceDetailsResponse response = restTemplate.getForObject(url, PlaceDetailsResponse.class);
 	        
 	        if (response != null && "OK".equals(response.getStatus())) {
@@ -136,7 +146,7 @@ public class GeocodeServiceImpl implements GeocodeService {
 	            return Optional.of(new Coords(location.getLat(), location.getLng()));
 	        }
 	    } catch (Exception e) {
-	        log.error("Error obteniendo coordenadas desde PlaceID: {}", placeId, e);
+	        log.error("Error obteniendo coordenadas desde PlaceID: {}. Motivo: {}", placeId, e.getMessage());
 	    }
 	    return Optional.empty();
 	}

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import tfg.domain.dto.maps.routes.Coords;
 import tfg.domain.dto.maps.routes.CoordsWithWeather;
@@ -16,6 +17,7 @@ import tfg.entity.maps.routes.SharedRoute;
 import tfg.repository.SharedRouteRepository;
 import tfg.service.gasolineras.GasolineraService;
 import tfg.service.weather.WeatherService;
+import tfg.validation.RequestLimits;
 
 import java.util.List;
 import java.util.Optional;
@@ -25,6 +27,9 @@ import java.util.UUID;
 public class SharedRouteServiceImpl implements SharedRouteService {
 
     private static final Logger log = LoggerFactory.getLogger(SharedRouteServiceImpl.class);
+
+    // Compartir no pide sesión: sin tope, cualquiera podría llenar el disco. Se borran las más antiguas.
+    private static final int MAX_SHARED_ROUTES = 200;
 
     private final SharedRouteRepository sharedRouteRepository;
     private final ObjectMapper objectMapper;
@@ -44,6 +49,11 @@ public class SharedRouteServiceImpl implements SharedRouteService {
     @Override
     public String generateShareToken(ShareRouteRequest request) {
 
+        List<PointDTO> puntos = request.getPuntosDTO() == null ? List.of() : request.getPuntosDTO();
+        RequestLimits.route(puntos, request.getPolylineCoords(), request.getLegCoords());
+        RequestLimits.optionalText(request.getTotalDistance());
+        RequestLimits.optionalText(request.getTotalDuration());
+
         log.info("Generando nuevo token para compartir ruta");
 
         String token = UUID.randomUUID().toString();
@@ -52,7 +62,7 @@ public class SharedRouteServiceImpl implements SharedRouteService {
             // Convertir listas a JSON
             String polylineJson = objectMapper.writeValueAsString(request.getPolylineCoords());
             String legsJson = objectMapper.writeValueAsString(request.getLegCoords());
-            String puntosJson = objectMapper.writeValueAsString(request.getPuntosDTO());
+            String puntosJson = objectMapper.writeValueAsString(puntos);
 
             SharedRoute sharedRoute = new SharedRoute(
                     token,
@@ -61,11 +71,12 @@ public class SharedRouteServiceImpl implements SharedRouteService {
                     puntosJson,
                     request.getTotalDistance(),
                     request.getTotalDuration(),
-                    request.getGasRadius(),
-                    request.getLang()
+                    RequestLimits.radius(request.getGasRadius()),
+                    RequestLimits.language(request.getLang())
             );
 
             sharedRouteRepository.save(sharedRoute);
+            deleteOldestRoutes();
 
             log.debug("Ruta compartida guardada con token: {} | Distancia: {} | Duración: {}",
                     token, request.getTotalDistance(), request.getTotalDuration());
@@ -75,6 +86,14 @@ public class SharedRouteServiceImpl implements SharedRouteService {
         } catch (JsonProcessingException e) {
             log.error("Error al guardar ruta compartida con token: {}", token, e);
             throw new RuntimeException("Error al guardar las coordenadas de la ruta", e);
+        }
+    }
+
+    private void deleteOldestRoutes() {
+        long excess = sharedRouteRepository.count() - MAX_SHARED_ROUTES;
+        if (excess > 0) {
+            sharedRouteRepository.deleteAllByIdInBatch(
+                    sharedRouteRepository.findOldestTokens(Limit.of((int) excess)));
         }
     }
 
@@ -104,12 +123,15 @@ public class SharedRouteServiceImpl implements SharedRouteService {
                     params.getPuntosJson(), new TypeReference<List<PointDTO>>() {}
             );
 
+            // Las rutas guardadas antes de que hubiera límites también tienen que cumplirlos
+            RequestLimits.route(puntosDTO == null ? List.of() : puntosDTO, polylineCoords, legCoords);
+
             // Datos frescos (se recalculan en cada consulta)
             List<Gasolinera> freshGasStations = gasolineraService
-                    .findGasStationsNearRoute(polylineCoords, params.getGasRadius());
+                    .findGasStationsNearRoute(polylineCoords, RequestLimits.radius(params.getGasRadius()));
 
             List<CoordsWithWeather> freshWeather = weatherService
-                    .getWeatherForLegs(legCoords, params.getLang());
+                    .getWeatherForLegs(legCoords, RequestLimits.language(params.getLang()));
 
             FullRouteData fullData = new FullRouteData(
                     params.getTotalDistance(),

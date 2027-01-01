@@ -10,6 +10,7 @@ import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -19,8 +20,9 @@ import tfg.domain.dto.maps.routes.CoordsWithWeather;
 import tfg.domain.dto.weather.EstadoCielo;
 import tfg.domain.dto.weather.HourlyWeather;
 import tfg.domain.dto.weather.Weather;
-import tfg.service.maps.geocode.GeocodeService;
 import tfg.service.maps.geocode.ReverseGeocodeService;
+import tfg.service.quota.DailyQuota;
+import tfg.service.quota.DailyQuota.Api;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,10 +41,20 @@ public class WeatherServiceImpl implements WeatherService {
 	@Autowired
     private ReverseGeocodeService reverseGeocodeService;
 
+	@Autowired
+	private DailyQuota dailyQuota;
+
+	// El propio servicio visto desde fuera: una llamada directa a un método de la misma
+	// clase se salta @Cacheable.
+	@Autowired
+	@Lazy
+	private WeatherService self;
+
 	@Value("${evolutivo.api_key_openweather:}")
 	private String API_KEY_OPENWEATHER;
 
-	@Cacheable(value = "weather", cacheManager = "climateCacheManager")
+	@Override
+	@Cacheable(value = "weather", cacheManager = "climateCacheManager", unless = "#result == null")
 	public Optional<Weather> getWeather(double lat, double lng, String lang, String address) {
 		log.info("[weather-service] [" + LocalDateTime.now().toString() + "] "
 				+ "Attempting to get the weather object for coordinates: [lat=" 
@@ -65,6 +77,7 @@ public class WeatherServiceImpl implements WeatherService {
 					.queryParam("appid", API_KEY_OPENWEATHER)
 					.toUriString();
 
+			dailyQuota.use(Api.WEATHER);
 			Weather weather = restTemplate.getForObject(url, Weather.class);
 			
 			if (weather != null) {
@@ -86,18 +99,17 @@ public class WeatherServiceImpl implements WeatherService {
 			log.error("[weather-service] [" + LocalDateTime.now().toString() + "] "
 					+ "Failed to retrieve weather for coordinates: [lat=" 
 					+ lat + ", lng=" + lng + "]. Error: " + e.getMessage());
-			e.printStackTrace();
 			return Optional.empty();
 		}
 	}
 	
 	@Override
     public List<CoordsWithWeather> getWeatherForLegs(List<Coords> legCoords, String lang) {
-        log.info("[weather-service] [" + LocalDateTime.now() + "] Obteniendo clima para " + legCoords.size() + " puntos de ruta (legs).");
-        
         if (legCoords == null || legCoords.isEmpty()) {
             return List.of();
         }
+
+        log.info("[weather-service] [" + LocalDateTime.now() + "] Obteniendo clima para " + legCoords.size() + " puntos de ruta (legs).");
 
         return legCoords.stream().map(coords -> {
             // 1. Usar ReverseGeocodeService para obtener la dirección real
@@ -106,7 +118,7 @@ public class WeatherServiceImpl implements WeatherService {
                     .orElse("Unknown address");
             
             // 2. Llamar a OpenWeather para obtener el clima
-            Optional<Weather> weatherOpt = getWeather(coords.getLat(), coords.getLng(), lang, address);
+            Optional<Weather> weatherOpt = self.getWeather(coords.getLat(), coords.getLng(), lang, address);
             
             // Si falla o no hay clima, devolvemos el objeto vacío (igual que en tu lógica original)
             if (weatherOpt.isEmpty()) {

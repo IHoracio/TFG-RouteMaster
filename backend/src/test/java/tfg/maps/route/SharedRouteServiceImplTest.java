@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Limit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -62,6 +64,21 @@ public class SharedRouteServiceImplTest {
         assertTrue(token.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
         
         verify(sharedRouteRepository).save(any(SharedRoute.class));
+    }
+
+    @Test
+    void generateShareToken_aboveLimit_deletesOldestRoutes() throws Exception {
+        ShareRouteRequest request = new ShareRouteRequest();
+        request.setPolylineCoords(new ArrayList<>());
+        request.setLegCoords(new ArrayList<>());
+
+        when(objectMapper.writeValueAsString(any())).thenReturn("[]");
+        when(sharedRouteRepository.count()).thenReturn(202L);
+        when(sharedRouteRepository.findOldestTokens(Limit.of(2))).thenReturn(List.of("a", "b"));
+
+        service.generateShareToken(request);
+
+        verify(sharedRouteRepository).deleteAllByIdInBatch(List.of("a", "b"));
     }
 
     @Test

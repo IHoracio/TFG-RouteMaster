@@ -4,17 +4,23 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.client.RestTemplate;
+
+import com.google.maps.model.EncodedPolyline;
+import com.google.maps.model.LatLng;
 
 import tfg.domain.dto.maps.routes.*;
 import tfg.domain.dto.maps.routes.autocomplete.PlaceSelection;
@@ -23,6 +29,7 @@ import tfg.entity.gasolinera.Gasolinera;
 import tfg.service.gasolineras.GasolineraService;
 import tfg.service.maps.geocode.ReverseGeocodeService;
 import tfg.service.maps.routes.RoutesServiceImpl;
+import tfg.service.quota.DailyQuota;
 import tfg.service.weather.WeatherService;
 
 @ExtendWith(MockitoExtension.class)
@@ -39,6 +46,9 @@ class RoutesServiceImplTest {
 
     @Mock
     private ReverseGeocodeService reverseGeocodeService;
+
+    @Mock
+    private DailyQuota dailyQuota;
 
     @InjectMocks
     private RoutesServiceImpl service;
@@ -68,7 +78,7 @@ class RoutesServiceImplTest {
         rg.setStatus("OK");
 
         // Mockeamos la llamada a Google Maps API vía RestTemplate
-        when(restTemplate.getForObject(anyString(), eq(RouteGroup.class)))
+        when(restTemplate.getForObject(any(URI.class), eq(RouteGroup.class)))
                 .thenReturn(rg);
 
         Optional<RouteGroup> result = service.getDirections(
@@ -79,6 +89,30 @@ class RoutesServiceImplTest {
 
         assertTrue(result.isPresent());
         assertEquals("OK", result.get().getStatus());
+    }
+
+    @Test
+    void getDirections_addressWithSpecialCharacters_cannotAddParameters() {
+        PlaceSelection malicious = new PlaceSelection(null, "Madrid&key=otra|Toledo", "", null);
+
+        service.getDirections(malicious, destination, List.of(), false, false, "es", false);
+
+        ArgumentCaptor<URI> url = ArgumentCaptor.forClass(URI.class);
+        verify(restTemplate).getForObject(url.capture(), eq(RouteGroup.class));
+        assertTrue(url.getValue().getRawQuery().contains("origin=Madrid%26key%3Dotra%20Toledo"));
+    }
+
+    @Test
+    void getGasStationsCoordsForRoute_veryLongRoute_limitsSearches() {
+        RouteGroup rg = simpleRouteGroup();
+        rg.getRoutes().get(0).getLegs().get(0).getDistance().setValue(5_000_000L);
+        List<LatLng> points = IntStream.range(0, 50_000).mapToObj(i -> new LatLng(i / 1_000.0, 0)).toList();
+        rg.getRoutes().get(0).getLegs().get(0).getSteps().get(0).getPolyline()
+                .setPoints(new EncodedPolyline(points).getEncodedPath());
+
+        service.getGasStationsCoordsForRoute(rg, 1L);
+
+        verify(gasolineraService).getGasolinerasInRadiusOfAll(argThat(sampled -> sampled.size() <= 201), eq(1L));
     }
 
     @Test
@@ -98,7 +132,7 @@ class RoutesServiceImplTest {
         RouteGroup rg = new RouteGroup();
         rg.setStatus("NOT_FOUND");
 
-        when(restTemplate.getForObject(anyString(), eq(RouteGroup.class)))
+        when(restTemplate.getForObject(any(URI.class), eq(RouteGroup.class)))
                 .thenReturn(rg);
 
         Optional<RouteGroup> result = service.getDirections(
@@ -122,7 +156,7 @@ class RoutesServiceImplTest {
         rg.setRoutes(List.of(route));
         rg.setStatus("OK");
 
-        when(restTemplate.getForObject(anyString(), eq(RouteGroup.class)))
+        when(restTemplate.getForObject(any(URI.class), eq(RouteGroup.class)))
                 .thenReturn(rg);
 
         // Activamos optimizeRoute (Round Trip)
@@ -145,7 +179,7 @@ class RoutesServiceImplTest {
         RouteGroup rg = simpleRouteGroup();
         rg.setStatus("OK");
 
-        when(restTemplate.getForObject(anyString(), eq(RouteGroup.class)))
+        when(restTemplate.getForObject(any(URI.class), eq(RouteGroup.class)))
                 .thenReturn(rg);
         
         // Mocks para servicios internos que componen el FullRouteData

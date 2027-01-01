@@ -8,12 +8,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import tfg.domain.dto.maps.routes.Coords;
@@ -26,6 +29,7 @@ import tfg.repository.GasolineraRepository;
 import tfg.service.gasolineras.GasolineraServiceImpl;
 import tfg.service.gasolineras.MunicipioService;
 import tfg.service.maps.geocode.GeocodeService;
+import tfg.service.quota.DailyQuota;
 
 @ExtendWith(MockitoExtension.class)
 public class GasolineraServiceImplTest {
@@ -45,8 +49,16 @@ public class GasolineraServiceImplTest {
     @Mock
     private BrandRepository brandRepository;
 
+    @Mock
+    private DailyQuota dailyQuota;
+
     @InjectMocks
     private GasolineraServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        ReflectionTestUtils.setField(service, "self", service);
+    }
 
     @Test
     void getGasolineraForId_success_returnsGasolinera() {
@@ -132,6 +144,21 @@ public class GasolineraServiceImplTest {
         List<Gasolinera> result = service.getGasolinerasInRadiusCoords(40.0, -3.0, 10L);
 
         assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void getGasolinerasInRadiusOfAll_apiFails_returnsStationsFoundSoFar() {
+        Gasolinera g = new Gasolinera();
+        g.setMarca("Repsol");
+        when(restTemplate.getForObject(anyString(), eq(Gasolinera[].class)))
+                .thenReturn(new Gasolinera[]{g})
+                .thenThrow(new ResourceAccessException("timeout"));
+
+        Coords point = new Coords(40.0, -3.0);
+        List<Gasolinera> result = service.getGasolinerasInRadiusOfAll(List.of(point, point, point), 10L);
+
+        assertEquals(List.of(g), result);
+        verify(restTemplate, times(2)).getForObject(anyString(), eq(Gasolinera[].class));
     }
 
     @Test

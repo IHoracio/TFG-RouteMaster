@@ -1,6 +1,5 @@
 package tfg.controller.auth;
 
-import java.util.Arrays;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +17,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import tfg.domain.dto.auth.UserLoginDto;
@@ -80,7 +78,7 @@ public class AuthController {
 			HttpServletRequest request, 
 			HttpServletResponse response) {
 
-		if (login == null || login.getUser() == null) {
+		if (login == null || login.getUser() == null || login.getPassword() == null) {
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
 		}
 
@@ -139,24 +137,11 @@ public class AuthController {
 		@ApiResponse(responseCode = "200", description = "User is logged in", content = @Content),
 		@ApiResponse(responseCode = "401", description = "No active session / user", content = @Content)
 	})
-	public ResponseEntity<Void> check(HttpServletRequest request, HttpServletResponse response) {
-		Cookie[] cookies = request.getCookies();
-
-		if (cookies == null) {
+	public ResponseEntity<Void> check(HttpServletRequest request) {
+		if (cookieService.getCookieValue(request, CookieService.SESSION_COOKIE).isEmpty()) {
 			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
 		}
 
-		Optional<Cookie> sessionCookie = Arrays.stream(cookies)
-				.filter(c -> "sesionActiva".equals(c.getName()))
-				.findFirst();
-
-		if (sessionCookie.isEmpty()
-				|| !cookieService.validate(sessionCookie.get().getValue())) {
-
-			return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-		}
-
-		// Send 401 if cookie is not in session
 		return ResponseEntity.ok().build();
 	}
 }

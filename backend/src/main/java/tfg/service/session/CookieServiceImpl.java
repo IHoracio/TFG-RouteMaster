@@ -2,7 +2,7 @@ package tfg.service.session;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
@@ -24,7 +24,12 @@ import jakarta.servlet.http.HttpServletResponse;
 @Service
 public class CookieServiceImpl implements CookieService {
 
-	private static Logger log = LoggerFactory.getLogger(CookieServiceImpl.class);
+	private static final Logger log = LoggerFactory.getLogger(CookieServiceImpl.class);
+
+	private static final int SESSION_SECONDS = 1800; // 30 minutos
+
+	// Separa el valor de su caducidad. No puede aparecer en un email válido.
+	private static final char EXPIRY_SEPARATOR = '|';
 
 	@Value("${evolutivo.auth.secret-cookie-key}")
 	private String secretString;
@@ -58,9 +63,7 @@ public class CookieServiceImpl implements CookieService {
 
 			return Base64.getEncoder().encodeToString(out);
 		} catch (Exception e) {
-			log.error("[cookie-service] [" + LocalDateTime.now() + "] " 
-					+ "Could not cipher the plain-text String: "
-					+ "[" + plainText + "]. Reason: " + e);
+			log.error("[cookie-service] Could not cipher the cookie value. Reason: {}", e.toString());
 			return "";
 		}
 	}
@@ -81,36 +84,8 @@ public class CookieServiceImpl implements CookieService {
 			byte[] plain = cipher.doFinal(cipherBytes);
 			return new String(plain, StandardCharsets.UTF_8);
 		} catch (Exception e) {
-			log.error("[cookie-service] [" + LocalDateTime.now() + "] "
-					+ "Could not decipher the ciphered text String: " 
-					+ "[" + cipheredText + "]. Reason: " + e);
+			log.debug("[cookie-service] Could not decipher the cookie value. Reason: {}", e.toString());
 			return "";
-		}
-	}
-
-	@Override
-	public boolean validate(String cipheredCookieValue) {
-		if (cipheredCookieValue == null || cipheredCookieValue.isEmpty()) {
-			log.error("[cookie-service] [" + LocalDateTime.now() + "] "
-					+ "Could not validate the given ciphered cookie: " + 
-					"[" + cipheredCookieValue + "].");
-			return false;
-		}
-
-		try {
-			String plainText = decipher(cipheredCookieValue);
-			// Regex that verifies the following:
-			// - No double separators (// o !!)
-			// - No text ending in !
-			// - "user!number" repeated format
-			String regex = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$";
-			return Objects.nonNull(plainText) && plainText.matches(regex);
-
-		} catch (Exception e) {
-			// Failing to decipher or any other exception is considered invalid.
-			log.error("[cookie-service] [" + LocalDateTime.now() + "] "
-					+ "Failed to validate ciphered cookie value. Reason: " + e);
-			return false;
 		}
 	}
 
@@ -121,71 +96,61 @@ public class CookieServiceImpl implements CookieService {
 			String value, 
 			int maxDurationSeconds
 			) {
-		String cipheredValue = cipher(value);
-
-		ResponseCookie cookie = ResponseCookie
-				.from(name, cipheredValue)
-				.path("/")
-				.httpOnly(true)
-				.secure(true)
-				.sameSite("None").maxAge(maxDurationSeconds).build();
-
-		response.addHeader("Set-Cookie", cookie.toString());
-		log.info("[cookie-service] [" + LocalDateTime.now() + "] " 
-				+ "Created cookie with name: [" + name + "] , and value: " 
-				+ "[" + value + "].");
+		long expiresAt = Instant.now().getEpochSecond() + maxDurationSeconds;
+		addCookie(response, name, cipher(value + EXPIRY_SEPARATOR + expiresAt), maxDurationSeconds);
+		log.debug("[cookie-service] Created cookie with name: [{}].", name);
 	}
 
 	@Override
 	public void deleteCookie(HttpServletResponse response, String name) {
+		addCookie(response, name, "", 0);
+		log.debug("[cookie-service] Deleted cookie with name: [{}].", name);
+	}
+
+	private void addCookie(HttpServletResponse response, String name, String value, int maxAge) {
+		// Strict: la web y la API comparten dominio, así que ninguna otra web necesita enviarla.
 		ResponseCookie cookie = ResponseCookie
-				.from(name, "")
+				.from(name, value)
 				.path("/")
 				.httpOnly(true)
 				.secure(true)
-				.sameSite("None")
-				.maxAge(0).build();
+				.sameSite("Strict")
+				.maxAge(maxAge).build();
 
 		response.addHeader("Set-Cookie", cookie.toString());
-		log.info("[cookie-service] [" + LocalDateTime.now() + "] " 
-				+ "Deleted cookie with name: [" + name + "].");
 	}
 
 	@Override
 	public Optional<String> getCookieValue(HttpServletRequest request, String name) {
 		if (request.getCookies() == null) {
-			log.warn("[cookie-service] [" + LocalDateTime.now() + "] " 
-					+ "Couldn't get value from cookie with name: [" + name + "].");
 			return Optional.empty();
 		}
 
-		Optional<String> transformed = Arrays.stream(request.getCookies())
+		return Arrays.stream(request.getCookies())
 				.filter(cookie -> cookie.getName().equals(name))
 				.findFirst()
-				.map(cookie -> decipher(cookie.getValue()));
+				.flatMap(cookie -> unexpiredValue(decipher(cookie.getValue())));
+	}
 
-		if (transformed.isEmpty()) {
-			log.warn("[cookie-service] [" + LocalDateTime.now() + "] " 
-					+ "Couldn't get value from cookie with name: [" + name + "].");
-		} else {
-			log.info("[cookie-service] [" + LocalDateTime.now() + "] "
-					+ "Retrieved successfully the value from cookie with name: [" + name + "].");
+	private Optional<String> unexpiredValue(String plainText) {
+		int separator = plainText.lastIndexOf(EXPIRY_SEPARATOR);
+		if (separator < 1) {
+			return Optional.empty();
 		}
-
-		return transformed;
+		long expiresAt = Long.parseLong(plainText.substring(separator + 1));
+		if (expiresAt <= Instant.now().getEpochSecond()) {
+			return Optional.empty();
+		}
+		return Optional.of(plainText.substring(0, separator));
 	}
 
 	@Override
 	public void createSessionCookie(HttpServletResponse response, String email) {
-		createCookie(response, "sesionActiva", email, 1800); // 30 minutos
-		log.info("[cookie-service] [" + LocalDateTime.now() + "] "
-				+ "Created the session cookie successfully for email: [" + email + "].");
+		createCookie(response, SESSION_COOKIE, email, SESSION_SECONDS);
 	}
 
 	@Override
 	public void closeSession(HttpServletResponse response, String name) {
 		deleteCookie(response, name);
-		log.info("[cookie-service] [" + LocalDateTime.now() + "] " 
-				+ "Closed the session successfully for email: [" + name + "].");
 	}
 }

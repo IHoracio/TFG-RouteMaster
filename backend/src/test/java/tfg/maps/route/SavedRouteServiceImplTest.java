@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -69,6 +70,8 @@ public class SavedRouteServiceImplTest {
     void saveRoute_success_withPlaceSelection() throws Exception {
         SavedRouteRequest request = new SavedRouteRequest();
         request.setName("Ruta Vacaciones");
+        request.setTotalDistance("100 km");
+        request.setTotalDuration("1 hora");
         request.setPuntosDTO(List.of(new PointDTO("ORIGIN", testPlace)));
         request.setPolylineCoords(new ArrayList<>());
         request.setLegCoords(new ArrayList<>());
@@ -99,16 +102,32 @@ public class SavedRouteServiceImplTest {
         route.setGasRadius(5L);
         route.setLanguage("es");
 
-        when(repository.findByRouteId("ID_EXT")).thenReturn(Optional.of(route));
+        when(repository.findByRouteIdAndUser("ID_EXT", testUser)).thenReturn(Optional.of(route));
         // Mocking Jackson para devolver listas vacías
         when(objectMapper.readValue(anyString(), any(com.fasterxml.jackson.core.type.TypeReference.class)))
                 .thenReturn(new ArrayList<>());
 
-        Optional<FullRouteData> result = service.executeRoute("ID_EXT");
+        Optional<FullRouteData> result = service.executeRoute("ID_EXT", testUser);
 
         assertTrue(result.isPresent());
         verify(gasolineraService).findGasStationsNearRoute(anyList(), eq(5L));
         verify(weatherService).getWeatherForLegs(anyList(), eq("es"));
+    }
+
+    @Test
+    void saveRoute_tooManyRoutes_isRejected() {
+        SavedRouteRequest request = new SavedRouteRequest();
+        request.setName("Una más");
+        request.setTotalDistance("100 km");
+        request.setTotalDuration("1 hora");
+        request.setPuntosDTO(List.of(new PointDTO("ORIGIN", testPlace)));
+        request.setPolylineCoords(List.of());
+        request.setLegCoords(List.of());
+        when(repository.countByUser(testUser)).thenReturn(20L);
+
+        assertThrows(ResponseStatusException.class, () -> service.saveRoute(request, testUser));
+
+        verify(repository, never()).save(any());
     }
 
     @Test

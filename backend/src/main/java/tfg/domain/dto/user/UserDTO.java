@@ -62,7 +62,7 @@ public class UserDTO {
 
 	@Override
 	public String toString() {
-		return "UserDTO [email=" + email + ", password=" + password + ", name=" + name + ", surname=" + surname + "]";
+		return "UserDTO [email=" + email + ", name=" + name + ", surname=" + surname + "]";
 	}
 
 }

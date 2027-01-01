@@ -10,8 +10,6 @@ import tfg.entity.user.User;
 
 public interface SavedRouteService {
 
-    Optional<SavedRouteDTO> getSavedRoute(String routeId);
-
     void deleteRoute(String routeId, User user);
 
     Optional<List<SavedRouteDTO>> getAllSavedRoutes(String email);
@@ -20,5 +18,5 @@ public interface SavedRouteService {
     
     SavedRouteDTO renameRoute(String name, SavedRouteDTO savedRoute);
 
-    Optional<FullRouteData> executeRoute(String routeId);
+    Optional<FullRouteData> executeRoute(String routeId, User user);
 }

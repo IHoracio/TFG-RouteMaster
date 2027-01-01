@@ -1,5 +1,6 @@
 package tfg.service.maps.routes;
 
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -37,7 +38,10 @@ import tfg.entity.gasolinera.Gasolinera;
 import tfg.service.gasolineras.GasolineraService;
 import tfg.service.maps.geocode.GeocodeService;
 import tfg.service.maps.geocode.ReverseGeocodeService;
+import tfg.service.quota.DailyQuota;
+import tfg.service.quota.DailyQuota.Api;
 import tfg.service.weather.WeatherService;
+import tfg.validation.RequestLimits;
 
 @Service
 public class RoutesServiceImpl implements RoutesService {
@@ -49,6 +53,8 @@ public class RoutesServiceImpl implements RoutesService {
 	private static final String MODE = "driving";
 	private static final String OPTIMIZE = "optimize:true|";
 	private static final String AVOID_TOLLS = "tolls";
+	// A 6 km por punto cubre 1.200 km; en rutas más largas los puntos se separan.
+	private static final int MAX_GAS_STATION_SEARCHES = 200;
 
 	@Value("${evolutivo.api_key_google}")
 	private String API_KEY_GOOGLE;
@@ -64,6 +70,9 @@ public class RoutesServiceImpl implements RoutesService {
 	
 	@Autowired
 	private ReverseGeocodeService reverseGeocodeService;
+
+	@Autowired
+	private DailyQuota dailyQuota;
 	
 	@Override
 	public Optional<FullRouteData> getFullRouteData(PlaceSelection origin, PlaceSelection destination, List<PlaceSelection> waypoints,
@@ -171,7 +180,7 @@ public class RoutesServiceImpl implements RoutesService {
 	    log.info("[routes-service] Iniciando cálculo de ruta: Origin[{}], Destination[{}], Waypoints Count: {}", 
 	            origin.name() != null ? origin.name() : origin.address(), 
 	            destination.name() != null ? destination.name() : destination.address(),
-	            waypoints.size());
+	            waypoints == null ? 0 : waypoints.size());
 
 	    // --- MEJORA: Formateo dinámico de Origen y Destino ---
 	    String formattedOrigin = formatLocation(origin);
@@ -206,7 +215,7 @@ public class RoutesServiceImpl implements RoutesService {
 	        waypointsValue.append(OPTIMIZE);
 	    }
 	    
-	    List<String> wpIdentifiers = waypoints.stream()
+	    List<String> wpIdentifiers = (waypoints == null ? List.<PlaceSelection>of() : waypoints).stream()
 	            .filter(java.util.Objects::nonNull)
 	            .map(this::formatLocation) // Aplicamos la misma lógica a los waypoints
 	            .collect(Collectors.toList());
@@ -221,11 +230,14 @@ public class RoutesServiceImpl implements RoutesService {
 	        log.debug("[routes-service] Waypoints procesados para URL: {}", waypointsValue);
 	    }
 	    
-	    String finalUrl = urlBuilder.build().toUriString();
+	    // Codificada: un "&" en una dirección no puede añadir parámetros a la llamada.
+	    URI finalUrl = urlBuilder.build().encode().toUri();
+
+	    // Optimizar las paradas se paga con otra tarifa, que tiene menos llamadas gratuitas.
+	    dailyQuota.use(optimizeWaypoints || optimizeRoute ? Api.DIRECTIONS_ADVANCED : Api.DIRECTIONS);
 
 	    try {
 	        long startTime = System.currentTimeMillis();
-	        log.debug("[routes-service] Llamando a Google Maps con URL: {}", finalUrl);
 	        
 	        RouteGroup response = restTemplate.getForObject(finalUrl, RouteGroup.class);
 	        long duration = System.currentTimeMillis() - startTime;
@@ -258,9 +270,8 @@ public class RoutesServiceImpl implements RoutesService {
 	    if (location == null) return "";
 
 	    // 1. Validar Place ID (Que no sea nulo, ni vacío, ni el literal "null")
-	    String pid = location.placeId();
-	    if (pid != null && !pid.trim().isEmpty() && !pid.equalsIgnoreCase("null")) {
-	        return "place_id:" + pid;
+	    if (RequestLimits.hasPlaceId(location)) {
+	        return "place_id:" + location.placeId();
 	    }
 
 	    // 2. Si no hay Place ID, usar Coordenadas (Formato: lat,lng)
@@ -271,7 +282,8 @@ public class RoutesServiceImpl implements RoutesService {
 
 	    // 3. Último recurso: Dirección textual
 	    log.warn("[routes-service] No se encontró Place ID ni Coordenadas, usando address: {}", location.address());
-	    return location.address();
+	    // "|" separa paradas en la API de Google: dentro de una dirección añadiría más.
+	    return location.address() == null ? "" : location.address().replace('|', ' ');
 	}
 
 	private RouteGroup deleteLastLeg(RouteGroup response) {
@@ -414,13 +426,6 @@ public class RoutesServiceImpl implements RoutesService {
 				.toList();
 	}
 
-	private int calculateMaxCalls(long meters) {
-
-        if (meters <= 5_000) return 2;
-        if (meters <= 20_000) return 4;
-        if (meters <= 100_000) return 8;
-        return 14;
-    }
 	private List<Coords> getSampledRoutePoints(RouteGroup routeGroup, Long radius) {
 	    List<Coords> allPoints = extractRoutePolylinePoints(routeGroup);
 
@@ -444,13 +449,15 @@ public class RoutesServiceImpl implements RoutesService {
 
 	    // 4. Traducir esa distancia en cuántos puntos de la lista nos tenemos que saltar
 	    int step = (int) Math.max(1, Math.round(desiredDistanceStepInMeters / averageMetersPerPoint));
+	    step = Math.max(step, Math.ceilDiv(allPoints.size(), MAX_GAS_STATION_SEARCHES));
 
 	    log.info("[routes-service] Total meters: " + totalMeters + 
 	             " | Points: " + allPoints.size() + 
 	             " | Calculated step: " + step + " points.");
 
+	    int finalStep = step;
 	    return IntStream.range(0, allPoints.size())
-	            .filter(i -> i % step == 0 || i == allPoints.size() - 1)
+	            .filter(i -> i % finalStep == 0 || i == allPoints.size() - 1)
 	            .mapToObj(allPoints::get)
 	            .toList();
 	}
@@ -466,15 +473,7 @@ public class RoutesServiceImpl implements RoutesService {
 	        return List.of();
 	    }
 		
-	    List<Gasolinera> stationsForRoute = sampledRoutePoints.stream()
-	    	    .flatMap(point -> gasolineraService
-	    	                        .getGasolinerasInRadiusCoords(point.getLat(), point.getLng(), radius)
-	    	                        .stream()
-	    	    )
-	    	    .distinct()
-	    	    .collect(Collectors.toList());
-		
-		return stationsForRoute;
+	    return gasolineraService.getGasolinerasInRadiusOfAll(sampledRoutePoints, radius);
 	}
 	
 	@Override

@@ -27,12 +27,16 @@ import tfg.domain.dto.maps.geocode.GeocodeGroupAddress;
 import tfg.domain.dto.maps.geocode.GeocodeResult;
 import tfg.domain.dto.maps.routes.Coords;
 import tfg.service.maps.geocode.GeocodeServiceImpl;
+import tfg.service.quota.DailyQuota;
 
 @ExtendWith(MockitoExtension.class)
 public class GeocodeServiceImplTest {
 
 	 @Mock
 	    private RestTemplate restTemplate;
+
+	    @Mock
+	    private DailyQuota dailyQuota;
 
 	    @InjectMocks
 	    private GeocodeServiceImpl service;

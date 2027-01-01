@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -26,8 +25,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import tfg.domain.dto.gasolineras.FavouriteGasStationRequest;
 import tfg.domain.dto.gasolineras.UserSavedGasStationDto;
 import tfg.domain.dto.user.UserBasicInfoDTO;
-import tfg.domain.dto.user.UserDTO;
-import tfg.domain.dto.user.UserResponseDTO;
 import tfg.entity.maps.routes.RoutePreferences;
 import tfg.entity.user.User;
 import tfg.entity.user.UserPreferences;
@@ -51,30 +48,6 @@ public class UserController {
 	@Autowired
 	private UserService service;
 
-	@Hidden
-	@Operation(summary = "Crear un nuevo usuario")
-	@ApiResponses(value = {
-			@ApiResponse(
-					responseCode = "200", 
-					description = "Usuario creado correctamente"
-					),
-			@ApiResponse(
-					responseCode = "400",
-					description = "Datos inválidos"
-					)
-	})
-	@PostMapping("/create")
-	public ResponseEntity<User> createUser(@RequestBody(required = true) UserDTO userDTO) {
-		log.debug(userDTO.toString());
-		Optional<User> user = service.createUser(userDTO);
-		if (user.isEmpty()) {
-			return ResponseEntity.badRequest().build();
-		}
-
-		log.debug(user.toString());
-		return ResponseEntity.ok(user.get());
-	}
-
 	@Operation(summary = "Obtener datos base de un usuario por mail")
 	@ApiResponses(value = {
 			@ApiResponse(
@@ -92,33 +65,6 @@ public class UserController {
 		return service.getSimpleInfo(email)
 				.map(ResponseEntity::ok)
 				.orElse(ResponseEntity.notFound().build());
-	}
-
-	@Operation(
-			summary = "Listar todos los usuarios",
-			description = "Devuelve la lista de usuarios registrados. Si no "
-					+ "hay usuarios devuelve un 204: No Content."
-			)
-	@ApiResponses(value = {
-			@ApiResponse(
-					responseCode = "200",
-					description = "Lista de usuarios devuelta correctamente"
-					),
-			@ApiResponse(
-					responseCode = "404",
-					description = "No se encontraron usuarios registrados"
-					)
-	})
-	@Hidden
-	@GetMapping("/all")
-	public ResponseEntity<List<UserResponseDTO>> getAllUsers() {
-		List<UserResponseDTO> usuarios = service.getAll();
-
-		if (usuarios.isEmpty()) {
-			return ResponseEntity.notFound().build();
-		}
-
-		return ResponseEntity.ok(usuarios);
 	}
 
 	@Operation(
@@ -268,36 +214,6 @@ public class UserController {
 		}
 
 		return ResponseEntity.ok(userOpt.get().getUserPreferences());
-	}
-
-	@Operation(
-			summary = "Obtener marcas de gasolineras preferidas",
-			description = "Devuelve la lista de marcas de gasolineras "
-					+ "configuradas como preferidas por el usuario"
-			)
-	@ApiResponses({
-		@ApiResponse(
-				responseCode = "200",
-				description = "Listado de marcas preferidas"
-				),
-		@ApiResponse(
-				responseCode = "404",
-				description = "Usuario no encontrado"
-				)
-	})
-	@GetMapping("/preferredBrands/get")
-	public ResponseEntity<List<String>> getPreferredBrands(HttpServletRequest request) {
-		String email = cookieService.getCookieValue(request, "sesionActiva").get();
-		Optional<User> userOpt = service.getEntityByEmail(email);
-
-		if (userOpt.isEmpty()) {
-			return ResponseEntity.notFound().build();
-		}
-
-		List<String> brands = userOpt.get().getRoutePreferences().getPreferredBrands();
-
-		return ResponseEntity.ok(brands);
-
 	}
 
 	@Operation(

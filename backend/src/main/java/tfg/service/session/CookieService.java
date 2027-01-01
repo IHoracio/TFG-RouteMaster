@@ -8,6 +8,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 public interface CookieService {
+
+	String SESSION_COOKIE = "sesionActiva";
+
 	SecretKeySpec getSecretKey();
 
 	String cipher(String plainText);
@@ -15,17 +18,8 @@ public interface CookieService {
 	String decipher(String cipheredText);
 
 	/**
-	 * Validates the format of a ciphered cookie by the business rules. Tries to
-	 * decipher it first and then validates the plain-text contents.
-	 * 
-	 * @param cipheredCookieValue The cookie value pre-deciphering.
-	 * @return true if the deciphered value is formatted correctly. False in case it
-	 *         isn't or if the deciphering fails.
-	 */
-	boolean validate(String cipheredCookieValue);
-
-	/**
-	 * Creates a new cookie with the basic security configuration.
+	 * Creates a new cookie with the basic security configuration. The expiry date
+	 * is ciphered along with the value, so the server enforces it too.
 	 */
 	void createCookie(HttpServletResponse response, String name, String value, int maxDurationSeconds);
 
@@ -42,7 +36,8 @@ public interface CookieService {
 	 *
 	 * @param request A HttpServletRequest object to get the cookie out of.
 	 * @param name  Name of the cookie to find
-	 * @return Value of the cookie or an empty Optional if it doesn't exist.
+	 * @return Value of the cookie or an empty Optional if it doesn't exist, is not
+	 *         valid or has expired.
 	 */
 	Optional<String> getCookieValue(HttpServletRequest request, String name);
 

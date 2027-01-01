@@ -18,10 +18,9 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import tfg.entity.gasolinera.Gasolinera;
 import tfg.entity.gasolinera.Municipio;
-import tfg.entity.gasolinera.Provincia;
 import tfg.service.gasolineras.GasolineraService;
 import tfg.service.gasolineras.MunicipioService;
-import tfg.service.gasolineras.ProvinciaService;
+import tfg.validation.RequestLimits;
 
 @RestController
 @Tag(
@@ -34,29 +33,10 @@ import tfg.service.gasolineras.ProvinciaService;
 public class OilController {
 
 	@Autowired
-	private ProvinciaService provinciaService;
-
-	@Autowired
 	private MunicipioService municipioService;
 
 	@Autowired
 	private GasolineraService gasolineraService;
-
-	@Operation(summary = "Devuelve una lista de las provincias españolas", description = "")
-	@ApiResponses(value = { 
-			@ApiResponse(responseCode = "200", description = "Provincias recuperadas"),
-			@ApiResponse(responseCode = "404", description = "No se encontraron provincias") 
-	})
-	@GetMapping("/provincias")
-	public ResponseEntity<List<Provincia>> getProvincias() {
-		List<Provincia> list = provinciaService.getProvincias();
-
-		if (list.isEmpty()) {
-			return new ResponseEntity<>(HttpStatus.NOT_FOUND);
-		}
-
-		return new ResponseEntity<List<Provincia>>(list, HttpStatus.OK);
-	}
 
 	@Operation(summary = "Devuelve una mega-lista de municipios con el ID de provincia asociada", description = "Query a ejecutar una vez por base de datos. Se auto-cachea.")
 	@ApiResponses(value = { 
@@ -72,23 +52,6 @@ public class OilController {
 		}
 
 		return new ResponseEntity<List<Municipio>>(list, HttpStatus.OK);
-	}
-
-	@Operation(
-			summary = "Devuelve una lista de gasolineras dado el nombre de su municipio",
-			description = "")
-	@ApiResponses(value = { 
-			@ApiResponse(responseCode = "200", description = "Gasolinera encontrada"), 
-			@ApiResponse(responseCode = "204", description = "No se encontró la gasolinera indicada") })
-	@GetMapping("/gasolineras/{municipio}")
-	public ResponseEntity<List<Gasolinera>> getGasolinerasForMunicipio(@PathVariable String municipio) {
-		List<Gasolinera> gasolinera = gasolineraService.getGasolinerasForMunicipio(municipio);
-
-		if (gasolinera.isEmpty()) {
-			return new ResponseEntity<>(HttpStatus.NO_CONTENT);
-		}
-
-		return new ResponseEntity<List<Gasolinera>>(gasolinera, HttpStatus.OK);
 	}
 
 	@Operation(summary = "Devuelve una gasolinera dado un ID", description = "")
@@ -120,7 +83,10 @@ public class OilController {
 	public ResponseEntity<List<Gasolinera>> getGasolinerasInRadiusAddress(
 			@RequestParam(required = true, defaultValue = "Calle Gran Via 1 Madrid Madrid") String direccion,
 			@RequestParam(required = true, defaultValue = "5") Long radio) {
-		List<Gasolinera> gasolinera = gasolineraService.getGasolinerasInRadiusPlace(direccion, radio);
+		if (direccion.startsWith("place_id:")) {
+			RequestLimits.placeId(direccion.substring("place_id:".length()));
+		}
+		List<Gasolinera> gasolinera = gasolineraService.getGasolinerasInRadiusPlace(direccion, RequestLimits.radius(radio));
 
 		if (gasolinera.isEmpty()) {
 			return new ResponseEntity<>(HttpStatus.NO_CONTENT);
@@ -142,7 +108,8 @@ public class OilController {
 			@RequestParam(required = true, defaultValue = "40.4167279") Double latitud, 
 			@RequestParam(required = true, defaultValue = "-3.7032905") Double longitud, 
 			@RequestParam(required = true, defaultValue = "5") Long radio) {
-		List<Gasolinera> gasolinera = gasolineraService.getGasolinerasInRadiusCoords(latitud, longitud, radio);
+		RequestLimits.coords(latitud, longitud);
+		List<Gasolinera> gasolinera = gasolineraService.getGasolinerasInRadiusCoords(latitud, longitud, RequestLimits.radius(radio));
 
 		if (gasolinera.isEmpty()) {
 			return new ResponseEntity<>(HttpStatus.NOT_FOUND);

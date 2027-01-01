@@ -19,12 +19,16 @@ import org.springframework.web.client.RestTemplate;
 import tfg.entity.maps.reverseGeocode.ReverseGeocodeGroup;
 import tfg.entity.maps.reverseGeocode.ReverseGeocodeResult;
 import tfg.service.maps.geocode.ReverseGeocodeServiceImpl;
+import tfg.service.quota.DailyQuota;
 
 @ExtendWith(MockitoExtension.class)
 class ReverseGeocodeServiceImplTest {
 
     @Mock
     private RestTemplate restTemplate;
+
+    @Mock
+    private DailyQuota dailyQuota;
 
     @InjectMocks
     private ReverseGeocodeServiceImpl service;

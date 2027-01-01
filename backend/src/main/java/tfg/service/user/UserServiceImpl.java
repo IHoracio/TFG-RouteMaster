@@ -1,5 +1,6 @@
 package tfg.service.user;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -7,9 +8,11 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import tfg.domain.dto.gasolineras.FavouriteGasStationRequest;
 import tfg.domain.dto.gasolineras.UserSavedGasStationDto;
@@ -30,12 +33,17 @@ import tfg.enums.MapViewType;
 import tfg.repository.GasolineraRepository;
 import tfg.repository.UserRepository;
 import tfg.service.gasolineras.GasolineraService;
+import tfg.validation.RequestLimits;
 
 @Service
 public class UserServiceImpl implements UserService {
 
     private static final Logger log = LoggerFactory.getLogger(UserServiceImpl.class);
 
+	private static final int MAX_USERS = 1_000;
+	private static final int MAX_SAVED_GAS_STATIONS = 50;
+	private static final int MAX_PREFERRED_BRANDS = 50;
+	private static final int MAX_PASSWORD_BYTES = 72; // BCrypt no admite más
 	
 	@Autowired
 	private UserRepository userRepository;
@@ -147,6 +155,15 @@ public class UserServiceImpl implements UserService {
 	        return Optional.empty();
 	    }
 		
+		RequestLimits.text(userDTO.getEmail());
+		RequestLimits.optionalText(userDTO.getName());
+		RequestLimits.optionalText(userDTO.getSurname());
+
+		if (userRepository.count() >= MAX_USERS) {
+			log.warn("[user-service] No se admiten más cuentas: hay {}", MAX_USERS);
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La demo no admite más cuentas");
+		}
+
 	    User user = new User();
 		user.setName(userDTO.getName());
 		user.setSurname(userDTO.getSurname());
@@ -192,14 +209,18 @@ public class UserServiceImpl implements UserService {
 
 		log.info("[user-service] [" + LocalDateTime.now().toString() + "] "
                 + "Attempting to update route preferences for user: " + user.getEmail());
-		
+
+		RequestLimits.require(preferredBrands.size() <= MAX_PREFERRED_BRANDS, "Demasiadas marcas");
+		preferredBrands.forEach(RequestLimits::text);
+		RequestLimits.require(maxPrice >= 0 && maxPrice <= 1_000, "Precio no válido");
+
 	    RoutePreferences prefs = user.getRoutePreferences();
 	    if (prefs == null) {
 	        prefs = new RoutePreferences();
 	        user.setRoutePreferences(prefs);
 	    }
 	    prefs.setPreferredBrands(preferredBrands);
-	    prefs.setRadioKm(radioKm);
+	    prefs.setRadioKm((int) RequestLimits.radius((long) radioKm));
 	    prefs.setFuelType(fuelType);
 	    prefs.setMaxPrice(maxPrice);
 	    prefs.setMapView(mapView);
@@ -315,6 +336,12 @@ public class UserServiceImpl implements UserService {
 		log.info("[user-service] [" + LocalDateTime.now().toString() + "] "
 	            + "Attempting to save gas station with id " + dto.getIdEstacion()
 	            + " and alias '" + dto.getAlias() + "' for user: " + email);
+		RequestLimits.text(dto.getAlias());
+		RequestLimits.require(dto.getIdEstacion() != null, "Falta la gasolinera");
+		if (dto.getPlaceSelection() != null) {
+			RequestLimits.place(dto.getPlaceSelection());
+		}
+
 		// 1. Buscar al usuario
 	    Optional<User> user = userRepository.findByEmail(email);
 	    if (user.isEmpty()) {
@@ -323,6 +350,9 @@ public class UserServiceImpl implements UserService {
 	        return Optional.of("Usuario no encontrado");
 	    }
 	    
+	    RequestLimits.require(user.get().getSavedGasStations().size() < MAX_SAVED_GAS_STATIONS,
+	            "No caben más gasolineras favoritas");
+
 	 // 2. Buscar la gasolinera (primero en local, luego externa si hace falta)
 	    Optional<Gasolinera> gasolinera = gasolineraRepository.findByIdEstacion(dto.getIdEstacion());
 	    
@@ -375,6 +405,8 @@ public class UserServiceImpl implements UserService {
 	@Override
 	@Transactional
 	public boolean renameGasStation(String email, String oldAlias, String newAlias) {
+		RequestLimits.text(newAlias);
+
 		boolean existsNewAlias = getSavedGasStations(email)
 				.stream()
 				.filter(gStation -> gStation.getAlias().equals(newAlias))
@@ -414,7 +446,6 @@ public class UserServiceImpl implements UserService {
 	        user.getEmail(),
 	        user.getName(),
 	        user.getSurname(),
-	        user.getSavedRoutes(),
 	        user.getSavedGasStations()
 	    );
 	}
@@ -428,7 +459,8 @@ public class UserServiceImpl implements UserService {
 	    if (password == null || password.length() < 8) return false;
 	    boolean hasLetter = password.chars().anyMatch(Character::isLetter);
 	    boolean hasDigit = password.chars().anyMatch(Character::isDigit);
-	    return hasLetter && hasDigit;
+	    boolean fitsInBCrypt = password.getBytes(StandardCharsets.UTF_8).length <= MAX_PASSWORD_BYTES;
+	    return hasLetter && hasDigit && fitsInBCrypt;
 	}
 }
 

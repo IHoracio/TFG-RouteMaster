@@ -21,7 +21,9 @@ import tfg.domain.dto.maps.routes.Coords;
 import tfg.domain.dto.maps.routes.FullRouteData;
 import tfg.domain.dto.maps.routes.RouteGroup;
 import tfg.domain.dto.maps.routes.RouteRequestDto;
+import tfg.domain.dto.maps.routes.autocomplete.PlaceSelection;
 import tfg.service.maps.routes.RoutesService;
+import tfg.validation.RequestLimits;
 
 @RestController
 @Tag(
@@ -48,15 +50,20 @@ public class RoutesController {
 	@PostMapping("/route/fullData")
 	public ResponseEntity<FullRouteData> getFullRouteData(@RequestBody RouteRequestDto request) {
 
+	    List<PlaceSelection> waypoints = request.waypoints() == null ? List.of() : request.waypoints();
+	    RequestLimits.place(request.origin());
+	    RequestLimits.place(request.destination());
+	    RequestLimits.waypoints(waypoints);
+
 	    Optional<FullRouteData> response = routesService.getFullRouteData(
 	            request.origin(), 
 	            request.destination(), 
-	            request.waypoints(), 
+	            waypoints, 
 	            request.optimizeWaypoints(), 
 	            request.optimizeRoute(), 
-	            request.language(), 
+	            RequestLimits.language(request.language()), 
 	            request.avoidTolls(), 
-	            request.gasRadius()
+	            RequestLimits.radius(request.gasRadius())
 	    );
 
 	    return response

@@ -1,7 +1,6 @@
 package tfg.session;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,10 +10,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import jakarta.servlet.http.Cookie;
@@ -51,29 +53,6 @@ class CookieServiceImplTest {
     }
 
     @Test
-    void validate_validEmail_shouldReturnTrue() {
-        String email = "user@example.com";
-        String ciphered = service.cipher(email);
-
-        boolean valid = service.validate(ciphered);
-        assertTrue(valid);
-    }
-
-    @Test
-    void validate_invalidEmail_shouldReturnFalse() {
-        String invalid = service.cipher("not-an-email");
-
-        boolean valid = service.validate(invalid);
-        assertFalse(valid);
-    }
-
-    @Test
-    void validate_nullOrEmpty_shouldReturnFalse() {
-        assertFalse(service.validate(null));
-        assertFalse(service.validate(""));
-    }
-
-    @Test
     void createCookie_shouldAddHeader() {
         HttpServletResponse response = mock(HttpServletResponse.class);
 
@@ -93,15 +72,40 @@ class CookieServiceImplTest {
     }
 
     @Test
-    void getCookieValue_existingCookie_shouldReturnDecipheredValue() {
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        Cookie cookie = new Cookie("testCookie", service.cipher("hello@world.com"));
-        when(request.getCookies()).thenReturn(new Cookie[]{cookie});
+    void getCookieValue_createdCookie_shouldReturnOriginalValue() {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        service.createCookie(response, "testCookie", "hello@world.com", 3600);
 
-        Optional<String> value = service.getCookieValue(request, "testCookie");
+        String cookieValue = response.getCookie("testCookie").getValue();
 
-        assertTrue(value.isPresent());
-        assertEquals("hello@world.com", value.get());
+        assertEquals(Optional.of("hello@world.com"), readCookie(cookieValue));
+    }
+
+    @Test
+    void getCookieValue_expiredCookie_shouldReturnEmpty() {
+        long oneSecondAgo = Instant.now().getEpochSecond() - 1;
+
+        assertTrue(readCookie(service.cipher("hello@world.com|" + oneSecondAgo)).isEmpty());
+    }
+
+    @Test
+    void getCookieValue_cookieWithoutExpiry_shouldReturnEmpty() {
+        assertTrue(readCookie(service.cipher("hello@world.com")).isEmpty());
+    }
+
+    @Test
+    void getCookieValue_tamperedCookie_shouldReturnEmpty() {
+        long tomorrow = Instant.now().getEpochSecond() + 86_400;
+        String cookieValue = service.cipher("hello@world.com|" + tomorrow);
+        char tampered = cookieValue.charAt(20) == 'A' ? 'B' : 'A';
+
+        assertTrue(readCookie(cookieValue.substring(0, 20) + tampered + cookieValue.substring(21)).isEmpty());
+    }
+
+    private Optional<String> readCookie(String cookieValue) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new Cookie("testCookie", cookieValue));
+        return service.getCookieValue(request, "testCookie");
     }
 
     @Test

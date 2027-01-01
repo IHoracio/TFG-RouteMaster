@@ -81,8 +81,7 @@ public class SavedRouteController {
     @ApiResponses(value = { 
             @ApiResponse(responseCode = "200", description = "Ruta ejecutada con éxito"),
             @ApiResponse(responseCode = "401", description = "Usuario no autorizado (no logueado)"),
-            @ApiResponse(responseCode = "403", description = "Acceso denegado (la ruta no pertenece al usuario)"),
-            @ApiResponse(responseCode = "404", description = "Ruta no encontrada") 
+            @ApiResponse(responseCode = "404", description = "Ruta no encontrada o de otro usuario") 
     })
     @GetMapping("/execute/{routeId}")
     public ResponseEntity<FullRouteData> executeSavedRoute(
@@ -99,17 +98,7 @@ public class SavedRouteController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        Optional<List<SavedRouteDTO>> userRoutes = savedRouteService.getAllSavedRoutes(email);
-        
-        boolean isOwner = userRoutes.isPresent() && userRoutes.get().stream()
-                .anyMatch(route -> route.getRouteId().equals(routeId));
-
-        if (!isOwner) {
-            log.warn("Alerta de Seguridad: El usuario {} intentó ejecutar la ruta {} que no le pertenece.", email, routeId);
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-
-        Optional<FullRouteData> response = savedRouteService.executeRoute(routeId);
+        Optional<FullRouteData> response = savedRouteService.executeRoute(routeId, userOpt.get());
 
         if (response.isEmpty()) {
             log.warn("La ruta {} no se pudo recuperar de la base de datos.", routeId);
@@ -118,26 +107,6 @@ public class SavedRouteController {
 
         log.info("Ruta {} ejecutada y devuelta con éxito al usuario {}.", routeId, email);
         return ResponseEntity.ok(response.get());
-    }
-
-    @Operation(summary = "Obtiene una ruta guardada por su ID")
-    @ApiResponses(value = { 
-            @ApiResponse(responseCode = "200", description = "Ruta encontrada"),
-            @ApiResponse(responseCode = "404", description = "Ruta no encontrada") 
-    })
-    @GetMapping("/get/{routeId}")
-    public ResponseEntity<SavedRouteDTO> getSavedRoute(@PathVariable String routeId) { 
-        log.info("Petición GET recibida en /api/savedRoute/get/{} para obtener información de ruta.", routeId);
-        
-        Optional<SavedRouteDTO> routeDTO = savedRouteService.getSavedRoute(routeId);
-
-        if (routeDTO.isEmpty()) {
-            log.warn("No se encontró la ruta con ID: {}", routeId);
-            return ResponseEntity.notFound().build();
-        }
-
-        log.info("Información de la ruta {} obtenida exitosamente.", routeId);
-        return ResponseEntity.ok(routeDTO.get());
     }
 
     @Operation(summary = "Elimina una ruta guardada")

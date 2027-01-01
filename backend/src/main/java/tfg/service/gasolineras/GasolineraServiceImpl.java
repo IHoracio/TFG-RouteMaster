@@ -3,7 +3,7 @@ package tfg.service.gasolineras;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -14,10 +14,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 import tfg.controller.maps.routes.savedRoutes.SavedRouteController;
 import tfg.domain.dto.maps.routes.Coords;
@@ -28,6 +31,8 @@ import tfg.enums.BrandEnum;
 import tfg.repository.BrandRepository;
 import tfg.repository.GasolineraRepository;
 import tfg.service.maps.geocode.GeocodeService;
+import tfg.service.quota.DailyQuota;
+import tfg.service.quota.DailyQuota.Api;
 
 @Service
 public class GasolineraServiceImpl implements GasolineraService {
@@ -50,6 +55,15 @@ public class GasolineraServiceImpl implements GasolineraService {
 	@Autowired
 	BrandRepository brandRepository;
 
+	@Autowired
+	private DailyQuota dailyQuota;
+
+	// El propio servicio visto desde fuera: una llamada directa a un método de la misma
+	// clase se salta @Cacheable.
+	@Autowired
+	@Lazy
+	private GasolineraService self;
+
     GasolineraServiceImpl() {
     }
 
@@ -60,6 +74,7 @@ public class GasolineraServiceImpl implements GasolineraService {
 
         Gasolinera retrieved = null;
         try {
+            dailyQuota.use(Api.GAS_STATIONS);
             retrieved = restTemplate.getForObject(API_URL + "detalles/" + idEstacion, Gasolinera.class);
         } 
         // Captura errores específicos de HTTP (404, 400, 500 del servidor externo)
@@ -94,6 +109,7 @@ public class GasolineraServiceImpl implements GasolineraService {
 			log.info("[gas-service] [" + LocalDateTime.now().toString() + "] Found municipality for string: "
 					+ municipio + ".");
 			Long munId = municipioOpt.get().getIdMunicipio();
+			dailyQuota.use(Api.GAS_STATIONS);
 			Gasolinera[] gasolinerasPorMunId = restTemplate.getForObject(API_URL + "municipio/" + munId,
 					Gasolinera[].class);
 			if (Objects.nonNull(gasolinerasPorMunId)) {
@@ -114,7 +130,6 @@ public class GasolineraServiceImpl implements GasolineraService {
 
 	@Override
 	@Cacheable(value = "getGasStationsInRadiusCoords", cacheManager = "gasCacheManager")
-
 	public List<Gasolinera> getGasolinerasInRadiusCoords(Double lat, Double lng, Long radius) {
 		log.info("[gas-service] [" + LocalDateTime.now().toString() + "] "
 				+ "Attempting to search for gas stations around data: [lat:(" + lat + "), lng:(" + lng + "), r:"
@@ -137,6 +152,7 @@ public class GasolineraServiceImpl implements GasolineraService {
 				.toUriString();
 
 		Gasolinera[] gasolinerasPorRadio;
+		dailyQuota.use(Api.GAS_STATIONS);
 		try {
 			gasolinerasPorRadio = restTemplate.getForObject(urlRadio, Gasolinera[].class);
 		} catch (HttpClientErrorException.NotFound e) {
@@ -155,9 +171,24 @@ public class GasolineraServiceImpl implements GasolineraService {
 
 		return foundRadius;
 	}
-	
+
 	@Override
-	@Cacheable(value = "getGasStationsInRadiusPlace", cacheManager = "gasCacheManager")
+	public List<Gasolinera> getGasolinerasInRadiusOfAll(List<Coords> points, Long radius) {
+		Set<Gasolinera> uniqueGasStations = new LinkedHashSet<>();
+
+		for (Coords point : points) {
+			try {
+				uniqueGasStations.addAll(self.getGasolinerasInRadiusCoords(point.getLat(), point.getLng(), radius));
+			} catch (RestClientException | ResponseStatusException e) {
+				log.warn("[gas-service] Búsqueda de gasolineras interrumpida: {}", e.getMessage());
+				break;
+			}
+		}
+
+		return new ArrayList<>(uniqueGasStations);
+	}
+
+	@Override
 	public List<Gasolinera> getGasolinerasInRadiusPlace(String place, Long radius) {
 	    log.info("[gas-service] Buscando gasolineras para input: {} con radio: {}", place, radius);
 	    
@@ -178,18 +209,12 @@ public class GasolineraServiceImpl implements GasolineraService {
 
 	    Coords c = coordsOpt.get();
 	    
-	    List<Gasolinera> result = getGasolinerasInRadiusCoords(c.getLat(), c.getLng(), radius);
-	    
-	    log.info("[gas-service] Gasolineras encontradas: {} ", result.toString());
-	    
-	    return result;
+	    return self.getGasolinerasInRadiusCoords(c.getLat(), c.getLng(), radius);
 	}
 	
 	@Override
     public List<Gasolinera> findGasStationsNearRoute(List<Coords> polylineCoords, Long radius) {
         log.info("[gas-service] [" + LocalDateTime.now() + "] Buscando gasolineras a lo largo de una ruta con radio: " + radius);
-        
-        Set<Gasolinera> uniqueGasStations = new HashSet<>();
         
         if (polylineCoords == null || polylineCoords.isEmpty()) {
             return new ArrayList<>();
@@ -199,22 +224,17 @@ public class GasolineraServiceImpl implements GasolineraService {
         // Comprobamos 1 de cada 100 puntos (ajusta este "step" según te convenga).
         int step = Math.max(1, polylineCoords.size() / 20); // Asegura al menos 20 llamadas repartidas en la ruta
 
+        List<Coords> sampledPoints = new ArrayList<>();
         for (int i = 0; i < polylineCoords.size(); i += step) {
-            Coords point = polylineCoords.get(i);
-            
-            List<Gasolinera> gasStationsNearPoint = getGasolinerasInRadiusCoords(
-                    point.getLat(), point.getLng(), radius
-            );
-            
-            uniqueGasStations.addAll(gasStationsNearPoint);
+            sampledPoints.add(polylineCoords.get(i));
         }
+        sampledPoints.add(polylineCoords.getLast());
 
-        Coords lastPoint = polylineCoords.get(polylineCoords.size() - 1);
-        uniqueGasStations.addAll(getGasolinerasInRadiusCoords(lastPoint.getLat(), lastPoint.getLng(), radius));
+        List<Gasolinera> gasStations = getGasolinerasInRadiusOfAll(sampledPoints, radius);
 
-        log.info("[gas-service] [" + LocalDateTime.now() + "] Se han encontrado " + uniqueGasStations.size() + " gasolineras únicas en la ruta.");
-        
-        return new ArrayList<>(uniqueGasStations);
+        log.info("[gas-service] [" + LocalDateTime.now() + "] Se han encontrado " + gasStations.size() + " gasolineras únicas en la ruta.");
+
+        return gasStations;
     }
 
 	@Override

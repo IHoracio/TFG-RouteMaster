@@ -1,5 +1,9 @@
 package tfg.entity.maps.routes;
 
+import java.time.Instant;
+
+import org.hibernate.annotations.CreationTimestamp;
+
 import jakarta.persistence.*;
 
 @Entity
@@ -25,6 +29,9 @@ public class SharedRoute {
     private Long gasRadius;
     
     private String lang;
+
+    @CreationTimestamp
+    private Instant createdAt;
 
     public SharedRoute() {}
 

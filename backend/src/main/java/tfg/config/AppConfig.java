@@ -1,5 +1,7 @@
 package tfg.config;
 
+import java.time.Duration;
+
 import org.springframework.boot.restclient.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,9 +14,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Configuration
 public class AppConfig {
 
+	// Sin tiempos de espera, una API externa colgada deja ocupados los hilos para siempre.
 	@Bean
 	public RestTemplate restTemplate(RestTemplateBuilder builder) {
-		return builder.build();
+		return builder
+				.connectTimeout(Duration.ofSeconds(5))
+				.readTimeout(Duration.ofSeconds(15))
+				.build();
 	}
 
 	@Bean
